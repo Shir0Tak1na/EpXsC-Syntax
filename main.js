@@ -4233,7 +4233,7 @@ var require_plugin = __commonJS({
             self.explainActiveBlock();
           }
         });
-        this.loadData().then(function(data) {
+        this.loadData().then(async function(data) {
           self.settings = normalizeSettings(data);
           self.translationLanguage = self.settings.display.language !== "auto" ? self.settings.display.language : detectLanguage(self.app);
           if (shouldDisableOnStartup(self.settings.diagnostics.d3Marker)) {
@@ -4254,7 +4254,7 @@ var require_plugin = __commonJS({
             });
             else new Notice(msg, 1e4);
           }
-          self.migrateProviderSecret();
+          await self.migrateProviderSecret();
           self.configureTranslation();
           self.configureD3();
           self.configureGhost();
@@ -4461,6 +4461,49 @@ var require_plugin = __commonJS({
         this.configureD3();
         this.configureGhost();
         await this.refresh();
+      }
+      resolveProviderApiKey() {
+        const provider = this.settings && this.settings.translation && this.settings.translation.provider;
+        if (!provider) return "";
+        const storage = this.app && this.app.secretStorage;
+        if (provider.secretId && storage && typeof storage.getSecret === "function") {
+          try {
+            return storage.getSecret(provider.secretId) || "";
+          } catch (err) {
+            console.warn("[EpXsC Syntax] SecretStorage \u8BFB\u53D6\u5931\u8D25");
+          }
+        }
+        return provider.apiKey || "";
+      }
+      async migrateProviderSecret() {
+        const provider = this.settings && this.settings.translation && this.settings.translation.provider;
+        const storage = this.app && this.app.secretStorage;
+        if (!provider || !provider.apiKey || provider.secretId) return false;
+        if (!storage || typeof storage.setSecret !== "function" || typeof storage.getSecret !== "function") return false;
+        const legacyKey = provider.apiKey;
+        const baseId = "epxsc-syntax/provider-key";
+        let secretId = baseId;
+        let suffix = 1;
+        try {
+          while (storage.getSecret(secretId)) {
+            secretId = baseId + "-" + suffix++;
+          }
+          storage.setSecret(secretId, legacyKey);
+          if (storage.getSecret(secretId) !== legacyKey) throw new Error("SecretStorage verification failed");
+          provider.secretId = secretId;
+          provider.apiKey = "";
+          try {
+            await this.saveData(this.settings);
+          } catch (err) {
+            provider.secretId = "";
+            provider.apiKey = legacyKey;
+            throw err;
+          }
+          return true;
+        } catch (err) {
+          console.warn("[EpXsC Syntax] API Key \u8FC1\u79FB\u5230 SecretStorage \u5931\u8D25\uFF0C\u4FDD\u7559\u539F\u8BBE\u7F6E\u3002");
+          return false;
+        }
       }
       configureTranslation() {
         const tr = this.settings && this.settings.translation;
